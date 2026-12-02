@@ -1,12 +1,11 @@
 """
 PetroNexa PDF Engine: Dynamic Engineering Technical Report Generator.
-Converts hydraulics data and safety diagnostics into executable PDF documents.
+Converts hydraulics, diagnostics, and cementing data into executive PDF documents.
 """
-
 import io
 from datetime import datetime, timezone
 import matplotlib
-matplotlib.use('Agg')
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from reportlab.lib.pagesizes import letter
@@ -30,21 +29,20 @@ def _generate_ecd_profile_chart(results: dict, diagnostics: dict) -> io.BytesIO:
     pore_curve = [pore_lim] * len(depths)
     frac_curve = [frac_lim] * len(depths)
     static_mw_curve = [mw] * len(depths)
-    
-    # Linear friction growth representation along wellbore depth
     ecd_curve = [mw + ((ecd - mw) * (d / td)) for d in depths]
 
     fig, ax = plt.subplots(figsize=(6, 4))
-    ax.plot(pore_curve, depths, label=f"Pore Limit ({pore_lim:.2f} ppg)", color="#d97706", linestyle="--", linewidth=1.5)
-    ax.plot(frac_curve, depths, label=f"Frac Limit ({frac_lim:.2f} ppg)", color="#dc2626", linestyle="--", linewidth=1.5)
-    ax.plot(static_mw_curve, depths, label=f"Static MW ({mw:.2f} ppg)", color="#2563eb", linestyle=":", linewidth=1.5)
-    ax.plot(ecd_curve, depths, label=f"Dynamic ECD ({ecd:.2f} ppg)", color="#059669", linewidth=2.5)
+    ax.plot(pore_curve, depths, label=f"Pore Limit ({pore_lim:.2f} ppg)", color="#d97706", linestyle="--", linewidth=1.6)
+    ax.plot(frac_curve, depths, label=f"Frac Limit ({frac_lim:.2f} ppg)", color="#dc2626", linestyle="--", linewidth=1.6)
+    ax.plot(static_mw_curve, depths, label=f"Static MW ({mw:.2f} ppg)", color="#0284c7", linestyle=":", linewidth=1.6)
+    ax.plot(ecd_curve, depths, label=f"Dynamic ECD ({ecd:.2f} ppg)", color="#059669", linewidth=2.6)
+    ax.fill_betweenx(depths, pore_curve, frac_curve, color="#e0f2fe", alpha=0.35, label="Safe Window")
 
     ax.set_ylabel("Measured Depth (ft)", fontsize=9, fontweight="bold")
     ax.set_xlabel("Equivalent Density (ppg)", fontsize=9, fontweight="bold")
     ax.invert_yaxis()
     ax.grid(True, linestyle=":", alpha=0.6)
-    ax.legend(loc="lower left", fontsize=8)
+    ax.legend(loc="lower left", fontsize=7.5)
     ax.set_title("Dynamic Pressure Window Profile", fontsize=10, fontweight="bold", pad=10)
 
     plt.tight_layout()
@@ -80,7 +78,7 @@ def generate_pdf_payload(
         fontName="Helvetica-Bold",
         fontSize=20,
         leading=24,
-        textColor=colors.HexColor("#1e3a8a"),
+        textColor=colors.HexColor("#0f172a"),
     )
     section_style = ParagraphStyle(
         "SectionHeading",
@@ -88,7 +86,7 @@ def generate_pdf_payload(
         fontName="Helvetica-Bold",
         fontSize=12,
         leading=16,
-        textColor=colors.HexColor("#1e3a8a"),
+        textColor=colors.HexColor("#0284c7"),
         spaceBefore=10,
         spaceAfter=4,
     )
@@ -102,10 +100,8 @@ def generate_pdf_payload(
     )
 
     story = []
-
-    # Title & Metadata
     story.append(Paragraph("PetroNexa Technical Engineering Report", title_style))
-    story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#2563eb"), spaceAfter=10))
+    story.append(HRFlowable(width="100%", thickness=2, color=colors.HexColor("#0284c7"), spaceAfter=10))
 
     meta_table_data = [
         [
@@ -119,19 +115,16 @@ def generate_pdf_payload(
     ]
     meta_table = Table(meta_table_data, colWidths=[270, 270])
     meta_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f8fafc")),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f0f9ff")),
         ("PADDING", (0, 0), (-1, -1), 6),
-        ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#e2e8f0")),
+        ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#bae6fd")),
     ]))
     story.append(meta_table)
     story.append(Spacer(1, 10))
 
-    # Diagnostic Safety Matrix
     story.append(Paragraph("Hydraulic Safety & Operational Diagnostics", section_style))
-    
     sev = diagnostic_results.get("severity", "GREEN")
     status_color = colors.HexColor("#16a34a") if sev == "GREEN" else (colors.HexColor("#ca8a04") if sev == "YELLOW" else colors.HexColor("#dc2626"))
-    
     limit_basis = diagnostic_results.get("gradient_source", "Configured Limit")
     if diagnostic_results.get("is_fallback", False):
         limit_basis = f"{limit_basis} [UNVERIFIED SCREENING ONLY]"
@@ -151,21 +144,21 @@ def generate_pdf_payload(
     story.append(diag_table)
     story.append(Spacer(1, 10))
 
-    # Hydraulics Summary & Chart Layout
     story.append(Paragraph("Hydraulic Performance Breakdown", section_style))
     hyd_summary_data = [
-        ["Total Depth (MD)", f"{physics_results.get('total_depth_ft', 0):,.0f} ft", "Surface Mud Weight", f"{physics_results.get('surface_mud_weight_ppg', 0):.2f} ppg"],
-        ["Equivalent Circulating Density", f"{physics_results.get('ecd_ppg', 0):.2f} ppg", "Hydrostatic Pressure", f"{physics_results.get('hydrostatic_pressure_psi', 0):,.1f} psi"],
+        ["Total Depth (MD / TVD)", f"{physics_results.get('total_depth_ft', 0):,.0f} / {physics_results.get('true_vertical_depth_ft', 0):,.0f} ft", "Surface Mud Weight", f"{physics_results.get('surface_mud_weight_ppg', 0):.2f} ppg"],
+        ["Dynamic ECD", f"{physics_results.get('ecd_ppg', 0):.2f} ppg", "Hydrostatic Pressure", f"{physics_results.get('hydrostatic_pressure_psi', 0):,.1f} psi"],
         ["Annular Friction Loss", f"{physics_results.get('total_annular_dp_psi', 0):,.1f} psi", "Bottom Hole Pressure", f"{physics_results.get('bottom_hole_pressure_psi', 0):,.1f} psi"],
+        ["Pipe Friction Loss", f"{physics_results.get('total_pipe_dp_psi', 0):,.1f} psi", "Standpipe Pressure", f"{physics_results.get('standpipe_pressure_psi', 0):,.1f} psi"],
     ]
-    hyd_table = Table(hyd_summary_data, colWidths=[140, 130, 140, 130])
+    hyd_table = Table(hyd_summary_data, colWidths=[135, 135, 135, 135])
     hyd_table.setStyle(TableStyle([
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
         ("PADDING", (0, 0), (-1, -1), 5),
         ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f8fafc")),
         ("BACKGROUND", (2, 0), (2, -1), colors.HexColor("#f8fafc")),
     ]))
-    
+
     chart_buf = _generate_ecd_profile_chart(physics_results, diagnostic_results)
     chart_img = Image(chart_buf, width=240, height=160)
 
@@ -177,9 +170,8 @@ def generate_pdf_payload(
     story.append(side_by_side)
     story.append(Spacer(1, 10))
 
-    # Segment Breakdown Table
     story.append(Paragraph("Wellbore Geometry & Velocity Distribution", section_style))
-    seg_headers = ["Segment Name", "Top (ft)", "Bottom (ft)", "Annular Vel (ft/min)", "Annular dP (psi)"]
+    seg_headers = ["Segment Name", "Top (ft)", "Bottom (ft)", "Annular Vel (ft/min)", "Pipe dP (psi)", "Annular dP (psi)"]
     seg_rows = [seg_headers]
     for seg in physics_results.get("segment_breakdown", []):
         seg_rows.append([
@@ -187,11 +179,12 @@ def generate_pdf_payload(
             f"{seg.get('top_depth_ft', 0):,.0f}",
             f"{seg.get('bottom_depth_ft', 0):,.0f}",
             f"{seg.get('annular_velocity_ft_min', 0):.1f}",
+            f"{seg.get('pipe_dp_psi', 0):.1f}",
             f"{seg.get('annular_dp_psi', 0):.1f}",
         ])
-    seg_table = Table(seg_rows, colWidths=[160, 80, 80, 110, 110])
+    seg_table = Table(seg_rows, colWidths=[140, 70, 70, 95, 80, 85])
     seg_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e3a8a")),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
         ("PADDING", (0, 0), (-1, -1), 4),
@@ -199,16 +192,15 @@ def generate_pdf_payload(
     ]))
     story.append(seg_table)
 
-    # Optional Cementing Section
     if cementing_results:
         story.append(Spacer(1, 10))
         story.append(Paragraph("Primary Cementing Operations Summary", section_style))
         cem_data = [
-            ["Lead Slurry Volume", f"{cementing_results.get('lead_slurry_volume_bbl', 0):.2f} bbl", "Tail Slurry Volume", f"{cementing_results.get('tail_slurry_volume_bbl', 0):.2f} bbl"],
+            ["Lead Slurry Volume", f"{cementing_results.get('lead_slurry_volume_bbl', 0):.2f} bbl ({cementing_results.get('lead_cement_sacks', 0)} sk)", "Tail Slurry Volume", f"{cementing_results.get('tail_slurry_volume_bbl', 0):.2f} bbl ({cementing_results.get('tail_cement_sacks', 0)} sk)"],
             ["Spacer Volume", f"{cementing_results.get('spacer_volume_bbl', 0):.2f} bbl", "Displacement Volume", f"{cementing_results.get('displacement_volume_bbl', 0):.2f} bbl"],
             ["Bumping Pressure", f"{cementing_results.get('recommended_plug_bumping_pressure_psi', 0):,.1f} psi", "Status", "DESIGN COMPLETE"],
         ]
-        cem_table = Table(cem_data, colWidths=[140, 130, 140, 130])
+        cem_table = Table(cem_data, colWidths=[125, 145, 125, 145])
         cem_table.setStyle(TableStyle([
             ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
             ("PADDING", (0, 0), (-1, -1), 5),

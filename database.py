@@ -79,8 +79,6 @@ async def init_db() -> None:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 
-            # create_all does not alter existing tables. Keep older PetroNexa databases
-            # usable when the registration profile is upgraded.
             def migrate_user_columns(sync_conn):
                 from sqlalchemy import inspect
 

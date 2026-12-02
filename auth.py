@@ -2,14 +2,12 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import select
 
 from config import settings
 from database import AsyncSessionLocal, UserModel
-# Backwards-compatible password helpers for the Streamlit client and legacy callers.
-# The canonical implementations live in security.py.
-from security import get_password_hash, verify_password
+from security import get_password_hash, verify_password, validate_password_strength
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -27,6 +25,14 @@ class UserCreate(BaseModel):
     programme: str | None = Field(default=None, max_length=120)
     job_title: str | None = Field(default=None, max_length=120)
     sms_opt_in: bool = False
+
+    @field_validator("password")
+    @classmethod
+    def check_password_complexity(cls, v: str) -> str:
+        ok, msg = validate_password_strength(v)
+        if not ok:
+            raise ValueError(msg)
+        return v
 
 
 class UserResponse(BaseModel):
@@ -63,6 +69,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> UserModel:
             token,
             settings.secret,
             algorithms=[settings.jwt_algorithm],
+            issuer=settings.app_name,
         )
         email = payload.get("sub")
         if not email:

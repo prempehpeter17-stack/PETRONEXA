@@ -8,15 +8,13 @@ import streamlit as st
 
 from cementing_engine import PrimaryCementingInput, CementingEngine
 from pdf_generator import generate_pdf_payload
+from export_suite import generate_excel_workbook, generate_pptx_deck
 from mud_parser import parse_mud_report
 from gradients import PressureGradientProfile
 from benchmarks import compare_cementing_results
 from physics import DrillingHydraulicsEngine, WellSegment, DiagnosticEngine
 
 
-# ============================
-# DEFENSIVE INPUT VALIDATOR
-# ============================
 def validate_hydraulics_inputs(
     total_depth: float,
     tvd: float,
@@ -83,9 +81,6 @@ def validate_hydraulics_inputs(
     return errors
 
 
-# ============================
-# TRANSPARENT SAFETY EVALUATOR
-# ============================
 def evaluate_drilling_safety(results: dict, target_depth: float, gradient_df: pd.DataFrame):
     """Evaluates ECD relative to pore and fracture pressures dynamically using DiagnosticEngine."""
     gdf = gradient_df.copy().apply(pd.to_numeric, errors="coerce").dropna()
@@ -115,7 +110,7 @@ def evaluate_drilling_safety(results: dict, target_depth: float, gradient_df: pd
         physics_metrics=results,
         pore_limit=pore_limit,
         frac_limit=frac_limit,
-        baseline_esd_ppg=results.get("surface_mud_weight_ppg")
+        baseline_esd_ppg=results.get("surface_mud_weight_ppg"),
     )
 
     diag_res.update({
@@ -126,13 +121,10 @@ def evaluate_drilling_safety(results: dict, target_depth: float, gradient_df: pd
     return diag_res
 
 
-
 def render_drilling_sidebar():
     """Render drilling-specific sidebar controls and return their values."""
     with st.sidebar:
-        if os.path.exists("logo.png"):
-            st.image("logo.png", width=34)
-        st.markdown("### Drilling Engineering Controls")
+        st.markdown("### 🛠️ Drilling Engineering Controls")
 
         with st.expander("Project Details", expanded=False):
             project_name = st.text_input("Project / Well Name", value="Wilcox Deep Target")
@@ -163,7 +155,7 @@ def render_drilling_sidebar():
                 st.session_state.auto_yp = data["yp"]
                 st.session_state.auto_mw = data["mw_ppg"]
                 st.session_state.parsed = True
-                st.sidebar.success(f"Parsed · PV={data['pv_cp']} · YP={st.session_state.auto_yp} · MW={data['mw_ppg']} ppg")
+                st.sidebar.success(f"Parsed · PV={data['pv_cp']:.1f} · YP={data['yp']:.1f} · MW={data['mw_ppg']:.2f} ppg")
             except Exception as e:
                 st.sidebar.error(f"Parse error: {e}")
         if uploaded_file is None and st.session_state.parsed:
@@ -193,7 +185,7 @@ def render_drilling_sidebar():
 
 
 def render_drilling_workspace(controls, user_data):
-    """Render all existing drilling engineering tools without changing their calculations."""
+    """Render modernized drilling engineering workspace with PDF, Excel & PowerPoint exports."""
     total_depth = controls["total_depth"]
     tvd = controls["tvd"]
     flow_rate = controls["flow_rate"]
@@ -204,11 +196,11 @@ def render_drilling_workspace(controls, user_data):
     rig_name = controls["rig_name"]
 
     tab1, tab2, tab3, tab4, tab5 = st.tabs([
-        "Hydraulics Matrix",
-        "3D Well Trajectory",
-        "Drilling Diagnostics",
-        "Cementing Design",
-        "Generate Engineering Technical Report",
+        "⚡ Hydraulics Matrix",
+        "🌐 3D Well Trajectory",
+        "🩺 Drilling Diagnostics",
+        "🏗️ Cementing Design",
+        "📊 Executive Export (PDF / Excel / PPTX)",
     ])
 
     # ---------- TAB 1: HYDRAULICS MATRIX ----------
@@ -225,17 +217,11 @@ def render_drilling_workspace(controls, user_data):
 
         total_seg_length = edited_segments["Length (ft)"].sum() if "Length (ft)" in edited_segments.columns else 0.0
         if abs(total_seg_length - total_depth) > 1.0:
-            st.warning(f"⚠️ Drill-string segment total ({total_seg_length:,.0f} ft) does not match configured well MD ({total_depth:,.0f} ft). Verify geometry before proceeding.")
+            st.warning(f"⚠️ Drill-string segment total ({total_seg_length:,.0f} ft) does not match configured well MD ({total_depth:,.0f} ft).")
 
         if st.button("Run Hydraulics Simulation", type="primary", use_container_width=True):
             validation_errors = validate_hydraulics_inputs(
-                total_depth,
-                tvd,
-                flow_rate,
-                surface_mw,
-                pv,
-                yp,
-                edited_segments,
+                total_depth, tvd, flow_rate, surface_mw, pv, yp, edited_segments
             )
 
             if validation_errors:
@@ -250,6 +236,7 @@ def render_drilling_workspace(controls, user_data):
                             total_depth_ft=total_depth,
                             plastic_viscosity_cp=pv,
                             yield_point_lb_100ft2=yp,
+                            true_vertical_depth_ft=tvd,
                         )
 
                         current_top_ft = 0.0
@@ -275,7 +262,7 @@ def render_drilling_workspace(controls, user_data):
                         results = engine.solve()
                         st.session_state.latest_results = results
 
-                        diag_obj = evaluate_drilling_safety(results, total_depth, st.session_state.gradient_df)
+                        diag_obj = evaluate_drilling_safety(results, tvd, st.session_state.gradient_df)
                         st.session_state.latest_diagnostics = diag_obj
 
                         st.session_state.sim_metadata = {
@@ -285,23 +272,23 @@ def render_drilling_workspace(controls, user_data):
                             "td": total_depth,
                             "tvd": tvd,
                         }
-
-                        c1, c2, c3, c4 = st.columns(4)
-                        with c1:
-                            st.markdown(f'<div class="metric-card"><div class="label">ECD</div><div class="value">{results["ecd_ppg"]:.2f} ppg</div></div>', unsafe_allow_html=True)
-                        with c2:
-                            st.markdown(f'<div class="metric-card"><div class="label">Bottom Hole Pressure</div><div class="value">{results["bottom_hole_pressure_psi"]:.1f} psi</div></div>', unsafe_allow_html=True)
-                        with c3:
-                            st.markdown(f'<div class="metric-card"><div class="label">Annular Pressure Loss</div><div class="value">{results["total_annular_dp_psi"]:.1f} psi</div></div>', unsafe_allow_html=True)
-                        with c4:
-                            st.markdown(f'<div class="metric-card"><div class="label">Hydrostatic Pressure</div><div class="value">{results["hydrostatic_pressure_psi"]:.1f} psi</div></div>', unsafe_allow_html=True)
-
-                        st.markdown('<div class="section-title" style="margin-top:1.6rem;"><i class="fas fa-list-ul"></i> Segment Breakdown</div>', unsafe_allow_html=True)
-                        st.dataframe(pd.DataFrame(results["segment_breakdown"]), use_container_width=True)
-
                     except Exception as e:
                         st.error(f"Hydraulics calculation error: {str(e)}")
 
+        if st.session_state.latest_results is not None:
+            results = st.session_state.latest_results
+            c1, c2, c3, c4 = st.columns(4)
+            with c1:
+                st.markdown(f'<div class="metric-card"><div class="label">Dynamic ECD</div><div class="value">{results["ecd_ppg"]:.2f} ppg</div></div>', unsafe_allow_html=True)
+            with c2:
+                st.markdown(f'<div class="metric-card"><div class="label">Bottom Hole Pressure</div><div class="value">{results["bottom_hole_pressure_psi"]:,.1f} psi</div></div>', unsafe_allow_html=True)
+            with c3:
+                st.markdown(f'<div class="metric-card"><div class="label">Annular Friction Loss</div><div class="value">{results["total_annular_dp_psi"]:,.1f} psi</div></div>', unsafe_allow_html=True)
+            with c4:
+                st.markdown(f'<div class="metric-card"><div class="label">Standpipe Pressure</div><div class="value">{results["standpipe_pressure_psi"]:,.1f} psi</div></div>', unsafe_allow_html=True)
+
+            st.markdown('<div class="section-title" style="margin-top:1.6rem;"><i class="fas fa-list-ul"></i> Segment Breakdown</div>', unsafe_allow_html=True)
+            st.dataframe(pd.DataFrame(results["segment_breakdown"]), use_container_width=True, hide_index=True)
 
     # ---------- TAB 2: 3D WELL TRAJECTORY ----------
     with tab2:
@@ -359,8 +346,8 @@ def render_drilling_workspace(controls, user_data):
             x, y, z = np.zeros_like(md), np.zeros_like(md), np.zeros_like(md)
             for i in range(1, len(md)):
                 dmd = md[i] - md[i - 1]
-                avg_inc = (inc[i] + inc[i - 1]) / 2
-                avg_az = (az[i] + az[i - 1]) / 2
+                avg_inc = (inc[i] + inc[i - 1]) / 2.0
+                avg_az = (az[i] + az[i - 1]) / 2.0
                 x[i] = x[i - 1] + dmd * np.sin(avg_inc) * np.cos(avg_az)
                 y[i] = y[i - 1] + dmd * np.sin(avg_inc) * np.sin(avg_az)
                 z[i] = z[i - 1] + dmd * np.cos(avg_inc)
@@ -368,7 +355,7 @@ def render_drilling_workspace(controls, user_data):
             fig = go.Figure()
             fig.add_trace(go.Scatter3d(
                 x=x, y=y, z=z, mode="lines",
-                line=dict(color=z, colorscale="Viridis", width=6, showscale=True, colorbar=dict(title="TVD (ft)")),
+                line=dict(color=z, colorscale="Turbo", width=7, showscale=True, colorbar=dict(title="TVD (ft)")),
                 name="S-Well Trajectory",
             ))
             fig.update_layout(
@@ -380,7 +367,6 @@ def render_drilling_workspace(controls, user_data):
             )
             st.plotly_chart(fig, use_container_width=True)
 
-
     # ---------- TAB 3: DRILLING DIAGNOSTICS ----------
     with tab3:
         st.markdown('<div class="section-title"><i class="fas fa-microchip"></i> Drilling Diagnostics Engine</div>', unsafe_allow_html=True)
@@ -390,13 +376,13 @@ def render_drilling_workspace(controls, user_data):
             diag = st.session_state.latest_diagnostics
 
             st.markdown(
-                f'<div class="stale-badge"><i class="fas fa-clock"></i> Active Simulation Timestamp: {meta["timestamp"]} · MW: {meta["mw"]} ppg · Flow: {meta["flow_rate"]} GPM · TD: {meta["td"]:,.0f} ft</div>',
+                f'<div class="stale-badge"><i class="fas fa-clock"></i> Active Simulation Timestamp: {meta["timestamp"]} · MW: {meta["mw"]} ppg · Flow: {meta["flow_rate"]} GPM · MD/TVD: {meta["td"]:,.0f}/{meta["tvd"]:,.0f} ft</div>',
                 unsafe_allow_html=True,
             )
 
             st.caption(f"**Gradient Basis**: {diag.get('gradient_source', 'N/A')}")
             if diag.get("is_fallback"):
-                st.warning("⚠️ Gradient profile evaluation unfulfilled or unconfigured. Unverified default screening limits applied (9.0 / 15.0 ppg).")
+                st.warning("⚠️ Default screening limits applied (9.0 / 15.0 ppg). Configure custom pore/fracture gradients in the sidebar.")
 
             severity = diag.get("severity", "GREEN")
             matched_hazard = diag.get("matched_hazard", "None")
@@ -418,7 +404,6 @@ def render_drilling_workspace(controls, user_data):
                     st.info(f"🚩 {flag}")
         else:
             st.info("Execute hydraulics simulation in the Hydraulics Matrix tab to render diagnostics.")
-
 
     # ---------- TAB 4: CEMENTING DESIGN ----------
     with tab4:
@@ -482,47 +467,107 @@ def render_drilling_workspace(controls, user_data):
                     st.session_state.cementing_params = {"casing_od": casing_od, "hole_dia": hole_dia, "interval_ft": interval_ft}
 
                     v1, v2, v3, v4 = st.columns(4)
-                    v1.metric("Lead Slurry Volume", f"{result['lead_slurry_volume_bbl']:.2f} bbl")
-                    v2.metric("Tail Slurry Volume", f"{result['tail_slurry_volume_bbl']:.2f} bbl")
+                    v1.metric("Lead Slurry Volume", f"{result['lead_slurry_volume_bbl']:.2f} bbl", f"{result['lead_cement_sacks']} sacks")
+                    v2.metric("Tail Slurry Volume", f"{result['tail_slurry_volume_bbl']:.2f} bbl", f"{result['tail_cement_sacks']} sacks")
                     v3.metric("Spacer Volume", f"{result['spacer_volume_bbl']:.2f} bbl")
                     v4.metric("Displacement Volume", f"{result['displacement_volume_bbl']:.2f} bbl")
 
-                    st.metric("Recommended Plug Bumping Pressure", f"{result['recommended_plug_bumping_pressure_psi']:.1f} psi")
+                    st.metric("Recommended Plug Bumping Pressure", f"{result['recommended_plug_bumping_pressure_psi']:,.1f} psi")
 
-                    st.markdown('<div class="section-title" style="margin-top:1.4rem;"><i class="fas fa-balance-scale"></i> Historical Cementing Benchmarks</div>', unsafe_allow_html=True)
-                    benchmarks = compare_cementing_results(result)
-                    st.dataframe(pd.DataFrame(benchmarks), use_container_width=True)
+                    st.markdown('<div class="section-title" style="margin-top:1.4rem;"><i class="fas fa-balance-scale"></i> Industry Cementing Benchmarks</div>', unsafe_allow_html=True)
+                    benchmarks = compare_cementing_results(result, casing_od, hole_dia, interval_ft)
+                    if "error" in benchmarks:
+                        st.info(benchmarks["error"])
+                    else:
+                        bench_rows = [
+                            {
+                                "Component": "Lead Slurry (bbl)",
+                                "PetroNexa Design": round(benchmarks["lead_slurry"]["software"], 2),
+                                "Industry Benchmark": round(benchmarks["lead_slurry"]["industry"], 2),
+                                "Deviation (%)": f"{benchmarks['lead_slurry']['deviation_pct']:+.1f}%",
+                            },
+                            {
+                                "Component": "Tail Slurry (bbl)",
+                                "PetroNexa Design": round(benchmarks["tail_slurry"]["software"], 2),
+                                "Industry Benchmark": round(benchmarks["tail_slurry"]["industry"], 2),
+                                "Deviation (%)": f"{benchmarks['tail_slurry']['deviation_pct']:+.1f}%",
+                            },
+                            {
+                                "Component": "Spacer Volume (bbl)",
+                                "PetroNexa Design": round(benchmarks["spacer"]["software"], 2),
+                                "Industry Benchmark": round(benchmarks["spacer"]["industry"], 2),
+                                "Deviation (%)": f"{benchmarks['spacer']['deviation_pct']:+.1f}%",
+                            },
+                        ]
+                        st.dataframe(pd.DataFrame(bench_rows), use_container_width=True, hide_index=True)
 
                 except Exception as e:
-                    st.error(f"Cementing design error: {e}")
+                    st.warning("The cementing design could not be completed. Please review the casing, hole, interval, and slurry inputs.")
+                    with st.expander("Technical details (for troubleshooting)"):
+                        st.code(str(e))
 
-
-    # ---------- TAB 5: PDF EXPORT ----------
+    # ---------- TAB 5: EXECUTIVE EXPORT SUITE ----------
     with tab5:
-        st.markdown('<div class="section-title"><i class="fas fa-file-pdf"></i> Generate Engineering Technical Report</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-title"><i class="fas fa-file-export"></i> Executive Report & Presentation Export Suite</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-caption">Download technical PDF reports, multi-sheet Excel workbooks with embedded charts, or executive PowerPoint presentations.</div>', unsafe_allow_html=True)
 
         if st.session_state.latest_results is not None and st.session_state.latest_diagnostics is not None:
-            if st.button("Export Engineering PDF", type="primary", use_container_width=True):
-                with st.spinner("Compiling PDF document..."):
-                    project_meta = {
-                        "name": project_name,
-                        "rig_name": rig_name,
-                        "company": user_data.get("company", ""),
-                    }
+            project_meta = {
+                "name": project_name,
+                "rig_name": rig_name,
+                "company": user_data.get("company", ""),
+                "engineer": user_data.get("full_name") or user_data.get("username", "Engineer"),
+            }
+            ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
 
-                    pdf_buffer = generate_pdf_payload(
-                        project_meta,
-                        st.session_state.latest_results,
-                        st.session_state.latest_diagnostics,
-                        engineer_name=user_data.get("username", "Engineer"),
-                        cementing_results=st.session_state.get("cementing_results"),
-                    )
-                    st.download_button(
-                        label="Download Report",
-                        data=pdf_buffer,
-                        file_name=f"PetroNexa_Report_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.pdf",
-                        mime="application/pdf",
-                        use_container_width=True,
-                    )
+            col_pdf, col_xlsx, col_pptx = st.columns(3)
+            with col_pdf:
+                pdf_buffer = generate_pdf_payload(
+                    project_meta,
+                    st.session_state.latest_results,
+                    st.session_state.latest_diagnostics,
+                    engineer_name=project_meta["engineer"],
+                    cementing_results=st.session_state.get("cementing_results"),
+                )
+                st.download_button(
+                    label="📄 Download Technical PDF",
+                    data=pdf_buffer,
+                    file_name=f"PetroNexa_Report_{ts}.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                    use_container_width=True,
+                )
+
+            with col_xlsx:
+                xlsx_buffer = generate_excel_workbook(
+                    project_meta,
+                    physics_results=st.session_state.latest_results,
+                    diagnostic_results=st.session_state.latest_diagnostics,
+                    cementing_results=st.session_state.get("cementing_results"),
+                    reservoir_results=st.session_state.get("latest_reservoir"),
+                )
+                st.download_button(
+                    label="📊 Download Excel Workbook (.xlsx)",
+                    data=xlsx_buffer,
+                    file_name=f"PetroNexa_Analysis_{ts}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                )
+
+            with col_pptx:
+                pptx_buffer = generate_pptx_deck(
+                    project_meta,
+                    physics_results=st.session_state.latest_results,
+                    diagnostic_results=st.session_state.latest_diagnostics,
+                    cementing_results=st.session_state.get("cementing_results"),
+                    reservoir_results=st.session_state.get("latest_reservoir"),
+                )
+                st.download_button(
+                    label="📽️ Download PowerPoint Deck (.pptx)",
+                    data=pptx_buffer,
+                    file_name=f"PetroNexa_Briefing_{ts}.pptx",
+                    mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    use_container_width=True,
+                )
         else:
-            st.warning("Calculations must be run in the Hydraulics Matrix prior to report export.")
+            st.warning("Run the Hydraulics Simulation in Tab 1 first to unlock PDF, Excel, and PowerPoint exports.")

@@ -3,40 +3,28 @@ import html
 import base64
 import asyncio
 import concurrent.futures
-from datetime import datetime, timezone
 import pandas as pd
-import numpy as np
-import plotly.graph_objects as go
 import streamlit as st
 from sqlalchemy import select, or_
 from sqlalchemy.exc import IntegrityError
 
-# Module Imports
 from database import init_db, AsyncSessionLocal, UserModel
 from auth import get_password_hash, verify_password
-from physics import DrillingHydraulicsEngine, WellSegment, DiagnosticEngine
-from cementing_engine import PrimaryCementingInput, CementingEngine
-from pdf_generator import generate_pdf_payload
-from mud_parser import parse_mud_report
-from gradients import PressureGradientProfile
-from benchmarks import compare_cementing_results
+from security import validate_password_strength, check_rate_limit, record_failed_login, clear_failed_logins
+from ui.drilling import render_drilling_sidebar, render_drilling_workspace
+from ui.reservoir import render_reservoir_workspace
 
-# 1. PAGE CONFIGURATION
 PAGE_ICON = "logo.png" if os.path.exists("logo.png") else "⛽"
 
 st.set_page_config(
-    page_title="PetroNexa",
+    page_title="PetroNexa — Petroleum Engineering Platform",
     page_icon=PAGE_ICON,
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
 
-# ============================
-# SAFE ASYNC RUNNER & DB INIT
-# ============================
 def run_async_task(coro_fn, *args, **kwargs):
-    """Executes an async task inside a clean, isolated background thread."""
     def worker():
         return asyncio.run(coro_fn(*args, **kwargs))
 
@@ -47,7 +35,6 @@ def run_async_task(coro_fn, *args, **kwargs):
 
 @st.cache_resource
 def bootstrap_database():
-    """Initializes database schema once per app lifecycle."""
     run_async_task(init_db)
     return True
 
@@ -55,9 +42,6 @@ def bootstrap_database():
 bootstrap_database()
 
 
-# ============================
-# RESILIENT ASSET LOADING
-# ============================
 def get_base64_image(file_path: str) -> str:
     if not os.path.exists(file_path):
         return ""
@@ -70,9 +54,6 @@ def get_base64_image(file_path: str) -> str:
 
 logo_base64 = get_base64_image("logo.png")
 
-# ============================
-# SESSION STATE INITIALIZATION
-# ============================
 surface_mw_init = 12.5
 default_segments_df = pd.DataFrame([
     {"Segment Name": "Surface Drill Pipe", "Length (ft)": 7000.0, "Pipe OD (in)": 5.0, "Pipe ID (in)": 4.276, "Hole ID (in)": 12.25, "Mud Weight (ppg)": surface_mw_init},
@@ -92,6 +73,7 @@ defaults = {
     "sim_metadata": None,
     "cementing_results": None,
     "cementing_params": None,
+    "latest_reservoir": None,
     "segments_df": default_segments_df,
     "gradient_df": pd.DataFrame({
         "Depth (ft)": [5000.0, 10000.0],
@@ -103,53 +85,126 @@ for k, v in defaults.items():
     if k not in st.session_state:
         st.session_state[k] = v
 
-# ============================
-# THEME-AWARE STYLING
-# ============================
 st.markdown(
     """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 @import url('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css');
 
-* { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+* { font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
 
-.main-header { font-size: 2.05rem; font-weight: 800; letter-spacing: -0.03em; color: #1e3a8a; margin: 0; line-height: 1.2; }
-.sub-header { font-size: 0.92rem; font-weight: 500; color: #475569; margin-top: 0.2rem; margin-bottom: 1.4rem; padding-bottom: 0.7rem; border-bottom: 1px solid #e2e8f0; }
-.metric-card { background: #ffffff; border: 1px solid #e2e8f0; border-left: 4px solid #2563eb; border-radius: 12px; padding: 1.05rem 1.2rem; box-shadow: 0 1px 4px rgba(0,0,0,0.04); transition: transform 0.15s ease; height: 100%; }
-.metric-card:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(37,99,235,0.12); }
-.metric-card .label { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; display: flex; align-items: center; gap: 6px; margin-bottom: 0.3rem; }
-.metric-card .value { font-size: 1.55rem; font-weight: 800; color: #1e3a8a; line-height: 1.2; }
-.sidebar-heading { font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #2563eb; margin-top: 1.2rem; margin-bottom: 0.45rem; }
-.section-title { font-size: 1.12rem; font-weight: 700; color: #1e293b; margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.45rem; }
-.section-caption { font-size: 0.84rem; color: #64748b; margin-bottom: 1.15rem; }
-.stale-badge { background: #fef3c7; color: #92400e; padding: 0.3rem 0.6rem; border-radius: 6px; font-size: 0.78rem; font-weight: 600; margin-bottom: 0.8rem; border: 1px solid #fde68a; }
-.footer { font-size: 0.72rem; text-align: center; margin-top: 2.8rem; padding-top: 1.1rem; border-top: 1px solid #e2e8f0; color: #94a3b8; }
+.main-header {
+    font-size: 2.35rem;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    background: linear-gradient(90deg, #0284c7 0%, #6366f1 45%, #ec4899 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin: 0;
+    line-height: 1.2;
+}
+.sub-header {
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: #0f766e;
+    margin-top: 0.25rem;
+    margin-bottom: 1.4rem;
+    padding-bottom: 0.7rem;
+    border-bottom: 2px solid #e0f2fe;
+}
+.metric-card {
+    background: linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%);
+    border: 1px solid #bae6fd;
+    border-left: 5px solid #0284c7;
+    border-radius: 14px;
+    padding: 1.1rem 1.25rem;
+    box-shadow: 0 4px 14px rgba(2, 132, 199, 0.08);
+    transition: all 0.2s ease;
+    height: 100%;
+}
+.metric-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 8px 22px rgba(99, 102, 241, 0.16);
+    border-left-color: #6366f1;
+}
+.metric-card .label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #0369a1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 0.35rem;
+}
+.metric-card .value {
+    font-size: 1.65rem;
+    font-weight: 800;
+    background: linear-gradient(90deg, #1e3a8a, #0284c7);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    line-height: 1.2;
+}
+.sidebar-heading {
+    font-size: 0.84rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: #0284c7;
+    margin-top: 1.2rem;
+    margin-bottom: 0.45rem;
+}
+.section-title {
+    font-size: 1.22rem;
+    font-weight: 800;
+    background: linear-gradient(90deg, #1d4ed8 0%, #0d9488 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin-bottom: 0.35rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+.section-caption { font-size: 0.88rem; font-weight: 500; color: #475569; margin-bottom: 1.15rem; }
+.stale-badge {
+    background: linear-gradient(90deg, #fef3c7, #ffedd5);
+    color: #9a3412;
+    padding: 0.4rem 0.75rem;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    margin-bottom: 0.9rem;
+    border: 1px solid #fdba74;
+}
+.footer { font-size: 0.78rem; font-weight: 600; text-align: center; margin-top: 2.8rem; padding-top: 1.1rem; border-top: 1px solid #e2e8f0; color: #6366f1; }
 
-/* DARK THEME OVERRIDES */
-html.theme-dark .main-header, [data-theme="dark"] .main-header { color: #facc15 !important; }
-html.theme-dark .sub-header, [data-theme="dark"] .sub-header { color: #94a3b8 !important; border-bottom-color: #1e293b !important; }
-html.theme-dark .metric-card, [data-theme="dark"] .metric-card { background: #1e293b !important; border-color: #334155 !important; border-left-color: #facc15 !important; }
-html.theme-dark .metric-card .value, [data-theme="dark"] .metric-card .value { color: #facc15 !important; }
-html.theme-dark .section-title, [data-theme="dark"] .section-title { color: #e2e8f0 !important; }
-html.theme-dark .sidebar-heading, [data-theme="dark"] .sidebar-heading { color: #facc15 !important; }
-html.theme-dark .stale-badge, [data-theme="dark"] .stale-badge { background: #451a03 !important; color: #fde68a !important; border-color: #78350f !important; }
+html.theme-dark .main-header, [data-theme="dark"] .main-header {
+    background: linear-gradient(90deg, #38bdf8 0%, #818cf8 50%, #f472b6 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+html.theme-dark .sub-header, [data-theme="dark"] .sub-header { color: #34d399 !important; border-bottom-color: #1e293b !important; }
+html.theme-dark .metric-card, [data-theme="dark"] .metric-card { background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%) !important; border-color: #334155 !important; border-left-color: #38bdf8 !important; }
+html.theme-dark .metric-card .label, [data-theme="dark"] .metric-card .label { color: #7dd3fc !important; }
+html.theme-dark .metric-card .value, [data-theme="dark"] .metric-card .value {
+    background: linear-gradient(90deg, #facc15, #38bdf8);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+html.theme-dark .section-title, [data-theme="dark"] .section-title {
+    background: linear-gradient(90deg, #38bdf8 0%, #34d399 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
 </style>
 """,
     unsafe_allow_html=True,
 )
 
 
-
-# Modular discipline UIs
-from ui.drilling import render_drilling_sidebar, render_drilling_workspace
-from ui.reservoir import render_reservoir_workspace
-
-# ============================
-# AUTHENTICATION ENGINE
-# ============================
 async def process_authentication(mode, email_val, password_val, profile=None):
-    """Register or authenticate a user using the web-app account profile."""
+    """Register or authenticate a user with strong password policy and brute-force rate limiting."""
     email_val = email_val.strip().lower()
     profile = profile or {}
 
@@ -158,8 +213,9 @@ async def process_authentication(mode, email_val, password_val, profile=None):
             try:
                 username_val = (profile.get("username") or "").strip()
                 full_name_val = (profile.get("full_name") or "").strip()
-                if len(password_val) < 8:
-                    return False, "Password must be at least 8 characters long."
+                ok_pw, pw_msg = validate_password_strength(password_val)
+                if not ok_pw:
+                    return False, pw_msg
                 if not full_name_val:
                     return False, "Please enter your full name."
                 if len(username_val) < 2:
@@ -185,7 +241,6 @@ async def process_authentication(mode, email_val, password_val, profile=None):
                     username=username_val,
                     email=email_val,
                     hashed_password=get_password_hash(password_val),
-                    # Account type personalises the workspace; it is not an authorisation role.
                     role="drilling_engineer",
                     company_name=(profile.get("organisation") or "").strip(),
                     full_name=full_name_val,
@@ -199,7 +254,7 @@ async def process_authentication(mode, email_val, password_val, profile=None):
                 )
                 session.add(new_user)
                 await session.commit()
-                return True, "Account created successfully. You can now sign in. SMS delivery will require a configured messaging provider."
+                return True, "Account created successfully. You can now sign in."
             except IntegrityError:
                 await session.rollback()
                 return False, "Registration failed: email or username already exists."
@@ -207,12 +262,16 @@ async def process_authentication(mode, email_val, password_val, profile=None):
                 await session.rollback()
                 return False, "Registration failed. Please check your details and try again."
         else:
+            allowed, retry_after = check_rate_limit(email_val)
+            if not allowed:
+                return False, f"Too many failed login attempts. Please try again in {retry_after} seconds."
             try:
                 result = await session.execute(
                     select(UserModel).where(UserModel.email == email_val)
                 )
                 user = result.scalar_one_or_none()
                 if user and verify_password(password_val, user.hashed_password):
+                    clear_failed_logins(email_val)
                     return True, {
                         "id": user.id,
                         "username": user.username,
@@ -227,20 +286,21 @@ async def process_authentication(mode, email_val, password_val, profile=None):
                         "programme": getattr(user, "programme", "") or "",
                         "job_title": getattr(user, "job_title", "") or "",
                     }
+                record_failed_login(email_val)
                 return False, "Invalid email or password."
             except Exception:
                 return False, "Login failed. Please check your details and try again."
 
 
 if not st.session_state.authenticated:
-    logo_html = f'<img src="data:image/png;base64,{logo_base64}" style="height: 3.8rem; margin-bottom: 0.9rem;">' if logo_base64 else ''
+    logo_html = f'<img src="data:image/png;base64,{logo_base64}" style="height: 4.2rem; margin-bottom: 0.9rem;">' if logo_base64 else ""
     st.markdown(
         f"""
         <div style="text-align:center; padding: 2.5rem 0 1.2rem 0;">
             {logo_html}
             <div class="main-header">PetroNexa</div>
             <div class="sub-header" style="border:none; margin-bottom:0;">
-                Petroleum Engineering Workspace
+                Petroleum Engineering Intelligence Platform
             </div>
         </div>
         """,
@@ -259,10 +319,10 @@ if not st.session_state.authenticated:
 
     with st.form("auth_form"):
         email = st.text_input("Email address", placeholder="you@example.com")
-        password = st.text_input("Password (minimum 8 characters)", type="password")
+        password = st.text_input("Password (min 8 chars, upper, lower & number)", type="password")
         profile = {}
         if auth_mode == "Register Account":
-            st.caption("Create your account. Fields marked by the form are used to personalise your workspace.")
+            st.caption("Create your account to unlock Drilling Hydraulics, Cementing, Reservoir Engineering & Executive Exports.")
             profile["full_name"] = st.text_input("Full name", placeholder="Your first and last name")
             profile["username"] = st.text_input("Username", placeholder="Choose a unique username")
             profile["phone_number"] = st.text_input("Mobile number", placeholder="Include country code, e.g. +233...")
@@ -289,7 +349,6 @@ if not st.session_state.authenticated:
             profile["sms_opt_in"] = st.checkbox(
                 "I agree to receive optional PetroNexa SMS updates and product announcements."
             )
-            st.caption("SMS delivery is not active until PetroNexa connects to an SMS provider. You can leave this unchecked.")
 
         submit_label = "Sign in" if auth_mode == "Login" else "Create account"
         submit = st.form_submit_button(submit_label, use_container_width=True, type="primary")
@@ -299,7 +358,7 @@ if not st.session_state.authenticated:
             elif auth_mode == "Register Account" and (not profile.get("full_name") or not profile.get("username") or not profile.get("organisation")):
                 st.error("Please complete your name, username and institution/company fields.")
             elif auth_mode == "Register Account" and not profile.get("phone_number"):
-                st.error("Please enter a mobile number. You can manage messaging preferences later.")
+                st.error("Please enter a mobile number.")
             else:
                 success, response = run_async_task(
                     process_authentication, auth_mode, email, password, profile
@@ -319,9 +378,6 @@ if not st.session_state.authenticated:
     st.stop()
 
 
-# ============================
-# AUTHENTICATED HEADER
-# ============================
 h1, h2 = st.columns([1, 11])
 with h1:
     if os.path.exists("logo.png"):
@@ -347,12 +403,9 @@ with h2:
     )
 
 
-# ============================
-# ENGINEERING DISCIPLINE ROUTER
-# ============================
 with st.sidebar:
     if os.path.exists("logo.png"):
-        st.image("logo.png", width=34)
+        st.image("logo.png", width=38)
     st.markdown("### PetroNexa Engineering")
     discipline = st.radio(
         "Engineering Discipline",
@@ -374,4 +427,4 @@ else:
             st.rerun()
     render_reservoir_workspace()
 
-st.markdown('<div class="footer">© 2026 PetroNexa · Petroleum Engineering Platform</div>', unsafe_allow_html=True)
+st.markdown('<div class="footer">© 2026 PetroNexa · Petroleum Engineering Intelligence Platform</div>', unsafe_allow_html=True)
