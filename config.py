@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_name: str = "PetroNexa"
-    app_version: str = "2.0.0"
+    app_version: str = "1.0.0"
     environment: str = "development"
     database_url: str = "sqlite+aiosqlite:///./petronexa.db"
     jwt_secret_key: str | None = None

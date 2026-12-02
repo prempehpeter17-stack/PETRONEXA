@@ -1,5 +1,5 @@
 import os
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test_petronexa_v2.db"
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test_petronexa.db"
 os.environ["ENVIRONMENT"] = "testing"
 
 import math
@@ -59,7 +59,7 @@ def test_api_endpoints():
         client.post("/api/v1/auth/register", json={
             "email": email,
             "password": "StrongPass123",
-            "username": "v2_engineer",
+            "username": "petronexa_engineer",
             "company_name": "PetroNexa",
         })
         tok = client.post("/api/v1/auth/login", data={"username": email, "password": "StrongPass123"}).json()["access_token"]

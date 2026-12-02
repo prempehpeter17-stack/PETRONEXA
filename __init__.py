@@ -1,1 +1,3 @@
-"""PetroNexa Streamlit UI modules."""
+from .engine import ReservoirEngineeringEngine
+
+__all__ = ["ReservoirEngineeringEngine"]
